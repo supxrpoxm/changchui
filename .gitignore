@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Environment variables (ห้ามอัปขึ้น GitHub เด็ดขาด!)
+.env
+.env.local
+
+# Local SQLite database files
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Build outputs
+dist/
+build/
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
