@@ -4,9 +4,9 @@ import * as authService from '../services/authService.js';
 
 const router = express.Router();
 
-// POST /api/auth/register
-router.post('/register', (req, res) => {
-  const result = authService.registerUser(req.body);
+// POST /api/auth/register (async เพราะตรวจ DNS MX ของโดเมนอีเมลด้วย)
+router.post('/register', async (req, res) => {
+  const result = await authService.registerUser(req.body);
   res.status(201).json(result);
 });
 
