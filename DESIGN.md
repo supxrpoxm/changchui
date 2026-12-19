@@ -1,6 +1,25 @@
-# DESIGN — SitePocket (ระบบแบ่งกระเป๋างบก่อสร้าง & บันทึกค่าใช้จ่าย)
+# DESIGN — ChangChui (ระบบแบ่งกระเป๋างบก่อสร้าง & คุมค่าใช้จ่าย)
 
-เอกสารแบบแปลนโปรเจกต์เวอร์ชัน 1 (MVP) ที่ออกแบบก่อนเริ่มเขียนโค้ด
+เอกสารแบบแปลนโปรเจกต์เวอร์ชัน 1 (MVP + RBAC & Layered Architecture)
+
+---
+
+## 0. โครงสร้าง Backend แบบแยกชั้นชัดเจน (Layered Architecture)
+```text
+backend/
+├── db.js                  ← ชั้นฐานข้อมูล (SQLite + Safe Migration + Seed Demo User/Admin)
+├── errors/AppError.js     ← คลาส Error มาตรฐานสำหรับชั้น Business Logic
+├── middleware/
+│   ├── auth.js            ← ชั้น Authentication (ตรวจ JWT + เช็ก is_active จาก DB → 401/403)
+│   └── rbac.js            ← ชั้น Authorization (requireRole('admin') → 403 Forbidden)
+├── services/              ← ชั้น Business Rules ล้วนๆ (auth, pocket, expense, admin)
+└── routes/                ← ชั้น HTTP Routes (รับ Request → เรียก Service → ตอบ JSON)
+```
+
+## 0.1 ระบบสิทธิ์ 2 ตำแหน่ง (RBAC) & Business Rules
+- **`user` (ช่าง / เจ้าของบ้าน):** จัดการกระเป๋างบและรายจ่ายของตัวเองเท่านั้น (`user_id` isolation), ห้ามเข้า `/api/admin/*` (`403`)
+- **`admin` (ผู้ดูแลระบบ):** ดูสถิติระบบ, ดูรายชื่อบัญชีทั้งหมด, ระงับ/เปิดใช้งานบัญชี, เปลี่ยนสิทธิ์ `user ↔ admin`, ลบบัญชี *(Business Rule: ห้ามระงับ/ลดสิทธิ์/ลบบัญชีตัวเอง)*
+- **กฎความปลอดภัย:** สมัครสาธารณะจะได้ `role = 'user'` เสมอ, บัญชีที่ถูกระงับ (`is_active = 0`) จะถูกบล็อกทั้ง Login และ Token เก่าทันที!
 
 ---
 
