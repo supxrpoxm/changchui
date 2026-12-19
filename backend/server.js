@@ -10,8 +10,11 @@ import { AppError } from './errors/AppError.js';
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// 1. Global Middleware
-app.use(cors());
+// 1. Global Middleware (รองรับกำหนด CORS_ORIGIN ตอน Deploy จริงบน Production)
+const allowedOrigins = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim())
+  : true;
+app.use(cors({ origin: allowedOrigins }));
 app.use(express.json());
 
 // 2. Public Route (วางไว้บนสุดเสมอ!)

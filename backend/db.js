@@ -79,7 +79,7 @@ const seedDemoAccounts = () => {
     );
 
     // กระเป๋า 1: ปกติ (60% — Safe)
-    const p1 = Number(insertPocket.run(demoUserId, 'งานโครงสร้าง', 'blue', 350000).lastInsertRowid);
+    const p1 = Number(insertPocket.run(demoUserId, 'งานโครงสร้าง', 'emerald', 350000).lastInsertRowid);
     insertExpense.run(p1, 'เหล็กเส้นข้ออ้อย 12 มม.', 'ร้านสหกิจวัสดุก่อสร้าง', 98000, '2026-12-15', 'ส่งงวดที่ 2');
     insertExpense.run(p1, 'ปูนซีเมนต์ 200 ถุง', 'ร้านไทยวัสดุ', 85000, '2026-12-12', 'ปูนโครงสร้าง');
     insertExpense.run(p1, 'ทรายหยาบ + หินคลุก 10 คิว', 'ท่าทรายลุงสม', 27000, '2026-12-09', '');
