@@ -6,8 +6,6 @@ import {
   User,
   Mail,
   Lock,
-  Shield,
-  HardHat,
   Eye,
   EyeOff,
   Check,
@@ -35,7 +33,6 @@ export default function AuthPage({ onAuthSuccess, initialMessage = '' }) {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState(initialMessage);
   const [loading, setLoading] = useState(false);
-  const [demoLoading, setDemoLoading] = useState(null);
 
   const isRegister = mode === 'register';
 
@@ -93,21 +90,6 @@ export default function AuthPage({ onAuthSuccess, initialMessage = '' }) {
       setLoading(false);
     }
   };
-
-  const handleDemoLogin = async (role) => {
-    setError('');
-    setDemoLoading(role);
-    try {
-      const result = await authApi.demo(role);
-      onAuthSuccess(result.token, result.user);
-    } catch (err) {
-      setError(err.message || 'ไม่สามารถเข้าสู่ระบบ Demo ได้');
-    } finally {
-      setDemoLoading(null);
-    }
-  };
-
-  const busy = loading || demoLoading !== null;
 
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-white">
@@ -202,7 +184,7 @@ export default function AuthPage({ onAuthSuccess, initialMessage = '' }) {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
+          <form onSubmit={handleSubmit} noValidate className="space-y-4">
             {isRegister && (
               <div className="space-y-1">
                 <label className="block text-xs font-semibold text-[#334155]">ชื่อที่แสดง</label>
@@ -267,7 +249,7 @@ export default function AuthPage({ onAuthSuccess, initialMessage = '' }) {
               </div>
             </div>
 
-            {/* Live Password Security Checklist (แสดงเฉพาะโหมดสมัครสมาชิก) */}
+            {/* Live Password Security Checklist */}
             {isRegister && (
               <>
                 <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3.5 space-y-2.5">
@@ -337,7 +319,7 @@ export default function AuthPage({ onAuthSuccess, initialMessage = '' }) {
 
             <button
               type="submit"
-              disabled={busy}
+              disabled={loading}
               className="w-full py-2.5 rounded-xl text-sm font-semibold bg-[#0F172A] text-white hover:bg-[#1E293B] transition cursor-pointer disabled:opacity-50"
             >
               {loading
@@ -348,39 +330,31 @@ export default function AuthPage({ onAuthSuccess, initialMessage = '' }) {
             </button>
           </form>
 
-          {/* Divider */}
-          <div className="relative flex items-center justify-center">
-            <div className="w-full border-t border-[#E2E8F0]" />
-            <span className="px-3 text-xs text-[#64748B] bg-white shrink-0">หรือทดลองใช้งานทันที</span>
-            <div className="w-full border-t border-[#E2E8F0]" />
-          </div>
-
-          {/* 2 RBAC Demo Buttons */}
-          <div className="space-y-2.5">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => handleDemoLogin('user')}
-              className="w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold bg-[#FEF3C7] border border-[#F59E0B]/50 text-[#92400E] hover:bg-[#FDE68A]/70 transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
-            >
-              <HardHat className="w-4 h-4" />
-              <span>
-                {demoLoading === 'user' ? 'กำลังเข้าสู่ระบบ...' : 'เข้าใช้งาน Demo (ช่าง/เจ้าของบ้าน)'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => handleDemoLogin('admin')}
-              className="w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold bg-white border border-[#E2E8F0] text-[#0F172A] hover:bg-[#F8FAFC] transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
-            >
-              <Shield className="w-4 h-4 text-[#B45309]" />
-              <span>
-                {demoLoading === 'admin' ? 'กำลังเข้าสู่ระบบ...' : 'เข้าใช้งาน Demo (แอดมินระบบ)'}
-              </span>
-            </button>
-          </div>
+          <p className="text-center text-xs text-[#64748B] pt-1">
+            {isRegister ? (
+              <>
+                มีบัญชีอยู่แล้ว?{' '}
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className="font-semibold text-[#0F172A] hover:underline cursor-pointer"
+                >
+                  เข้าสู่ระบบที่นี่
+                </button>
+              </>
+            ) : (
+              <>
+                ยังไม่มีบัญชี?{' '}
+                <button
+                  type="button"
+                  onClick={() => switchMode('register')}
+                  className="font-semibold text-[#0F172A] hover:underline cursor-pointer"
+                >
+                  สมัครสมาชิกฟรี
+                </button>
+              </>
+            )}
+          </p>
         </div>
       </main>
     </div>

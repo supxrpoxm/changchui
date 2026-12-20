@@ -8,7 +8,7 @@ if (!process.env.DATABASE_URL) {
   throw new Error('กรุณาตั้งค่า DATABASE_URL ในไฟล์ .env ก่อนเริ่มใช้งาน');
 }
 
-// ถ้าต่อ Docker ในเครื่อง (localhost) ไม่ต้องใช้ SSL | ถ้าต่อ Cloud (Neon) เปิด SSL อัตโนมัติ!
+// ถ้าต่อ Docker ในเครื่อง (localhost) ไม่ต้องใช้ SSL | ถ้าต่อ Cloud (Neon) เปิด SSL อัตโนมัติ
 const isLocal =
   process.env.DATABASE_URL.includes('localhost') ||
   process.env.DATABASE_URL.includes('127.0.0.1');
@@ -18,7 +18,7 @@ export const pool = new Pool({
   ssl: isLocal ? false : { rejectUnauthorized: false },
 });
 
-// ฟังก์ชันสร้าง 3 ตาราง + ใส่บัญชี Demo บน PostgreSQL (เรียกครั้งเดียวตอนสตาร์ท Server)
+// สร้างตารางหลัก 3 ตาราง + ตั้งค่าบัญชี Admin จริงผ่าน Environment Variables เท่านั้น (ไม่ฮาร์ดโค้ดรหัสผ่าน!)
 export const initDb = async () => {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
@@ -52,59 +52,38 @@ export const initDb = async () => {
     );
   `);
 
-  await seedDemoAccounts();
+  await bootstrapAdminFromEnv();
 };
 
-const seedDemoAccounts = async () => {
-  // 1. บัญชี Demo Admin
-  const adminCheck = await pool.query('SELECT id FROM users WHERE email = $1', ['admin@changchui.com']);
-  if (adminCheck.rows.length === 0) {
-    await pool.query(
-      'INSERT INTO users (name, email, password_hash, role, is_active) VALUES ($1, $2, $3, $4, TRUE)',
-      ['แอดมินช่างชุ่ย', 'admin@changchui.com', bcrypt.hashSync('admin1234', 10), 'admin']
-    );
+// Production Security: สร้างหรืออัปเกรดบัญชี Admin จากตัวแปรลับใน .env / Render เท่านั้น
+const bootstrapAdminFromEnv = async () => {
+  const adminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  if (!adminEmail) return;
+
+  const existing = await pool.query('SELECT id, role, is_active FROM users WHERE email = $1', [adminEmail]);
+
+  if (existing.rows.length > 0) {
+    // ถ้าเจ้าของบัญชีสมัครไว้แล้ว อัปเกรดสิทธิ์เป็น admin ให้ทันที
+    if (existing.rows[0].role !== 'admin' || !existing.rows[0].is_active) {
+      await pool.query(
+        "UPDATE users SET role = 'admin', is_active = TRUE WHERE id = $1",
+        [existing.rows[0].id]
+      );
+      console.log(`🛡️ Promoted ${adminEmail} to admin`);
+    }
+    return;
   }
 
-  // 2. บัญชี Demo User + กระเป๋างบก่อสร้าง 4 สถานะ
-  const userCheck = await pool.query('SELECT id FROM users WHERE email = $1', ['user@changchui.com']);
-  if (userCheck.rows.length === 0) {
-    const userRes = await pool.query(
-      'INSERT INTO users (name, email, password_hash, role, is_active) VALUES ($1, $2, $3, $4, TRUE) RETURNING id',
-      ['ช่างเอ (โครงการบ้าน 2 ชั้น)', 'user@changchui.com', bcrypt.hashSync('demo1234', 10), 'user']
-    );
-    const demoUserId = userRes.rows[0].id;
+  // ถ้ายังไม่มีบัญชีนี้ในระบบ และตั้ง ADMIN_PASSWORD ไว้ → สร้างบัญชีแอดมินเริ่มต้นให้ทันที
+  const adminPassword = process.env.ADMIN_PASSWORD;
+  if (!adminPassword) return;
 
-    const addPocket = async (name, color, limit) => {
-      const r = await pool.query(
-        'INSERT INTO pockets (user_id, name, color, budget_limit) VALUES ($1, $2, $3, $4) RETURNING id',
-        [demoUserId, name, color, limit]
-      );
-      return r.rows[0].id;
-    };
-
-    const addExpense = (pocketId, title, vendor, amount, date, note) =>
-      pool.query(
-        'INSERT INTO expenses (pocket_id, title, vendor, amount, date, note) VALUES ($1, $2, $3, $4, $5, $6)',
-        [pocketId, title, vendor, amount, date, note]
-      );
-
-    const p1 = await addPocket('งานโครงสร้าง', 'emerald', 350000);
-    await addExpense(p1, 'เหล็กเส้นข้ออ้อย 12 มม.', 'ร้านสหกิจวัสดุก่อสร้าง', 98000, '2026-12-15', 'ส่งงวดที่ 2');
-    await addExpense(p1, 'ปูนซีเมนต์ 200 ถุง', 'ร้านไทยวัสดุ', 85000, '2026-12-12', 'ปูนโครงสร้าง');
-    await addExpense(p1, 'ทรายหยาบ + หินคลุก 10 คิว', 'ท่าทรายลุงสม', 27000, '2026-12-09', '');
-
-    const p2 = await addPocket('ค่าแรงช่าง', 'amber', 180000);
-    await addExpense(p2, 'ค่าแรงงวดที่ 1 (ฐานราก-เสา)', 'ทีมช่างสมชาย', 95000, '2026-12-10', 'ตรวจรับงานแล้ว');
-    await addExpense(p2, 'ค่าแรงงวดที่ 2 (คาน-พื้นชั้น 2)', 'ทีมช่างสมชาย', 63000, '2026-12-16', '');
-
-    const p3 = await addPocket('ระบบไฟฟ้า-ประปา', 'rose', 150000);
-    await addExpense(p3, 'สายไฟ + ตู้คอนซูมเมอร์ + เบรกเกอร์', 'ร้านไฟฟ้ารุ่งเรือง', 110000, '2026-12-14', 'อัปเกรดสายเมน');
-    await addExpense(p3, 'ท่อ PVC + ปั๊มน้ำ + ถังสำรอง', 'โฮมโปร', 55000, '2026-12-17', 'เพิ่มปั๊มแรงดันคงที่');
-
-    const p4 = await addPocket('งานตกแต่ง / จิปาถะ', 'purple', null);
-    await addExpense(p4, 'สีทาภายในกึ่งเงา 5 ถัง', 'โฮมโปร', 32500, '2026-12-15', 'สีขาวควันบุหรี่');
-    await addExpense(p4, 'ค่าขนส่ง + อุปกรณ์หน้างานจิปาถะ', 'ร้านวัสดุปากซอย', 16000, '2026-12-18', '');
-  }
+  const adminName = (process.env.ADMIN_NAME || 'ผู้ดูแลระบบ ChangChui').trim();
+  await pool.query(
+    "INSERT INTO users (name, email, password_hash, role, is_active) VALUES ($1, $2, $3, 'admin', TRUE)",
+    [adminName, adminEmail, bcrypt.hashSync(adminPassword, 10)]
+  );
+  console.log(`🛡️ Bootstrapped initial admin account: ${adminEmail}`);
 };
 
 export default pool;
