@@ -123,29 +123,3 @@ export const loginUser = async ({ email, password }) => {
     user: toSafeUser(user),
   };
 };
-
-// Business Rule 3: เข้าใช้งาน Demo 1 คลิก ('user' หรือ 'admin')
-export const loginDemo = async (role = 'user') => {
-  if (role !== 'user' && role !== 'admin') {
-    throw new AppError(400, 'ประเภทบัญชี Demo ไม่ถูกต้อง (รองรับเฉพาะ user หรือ admin)');
-  }
-
-  const demoEmail = role === 'admin' ? 'admin@changchui.com' : 'user@changchui.com';
-  const { rows } = await pool.query(
-    'SELECT id, name, email, role, is_active FROM users WHERE email = $1',
-    [demoEmail]
-  );
-  const user = rows[0];
-
-  if (!user) {
-    throw new AppError(500, 'ไม่พบบัญชี Demo ในระบบ');
-  }
-  if (!user.is_active) {
-    throw new AppError(403, 'บัญชี Demo นี้ถูกระงับอยู่ชั่วคราว');
-  }
-
-  return {
-    token: createToken(user),
-    user: toSafeUser(user),
-  };
-};

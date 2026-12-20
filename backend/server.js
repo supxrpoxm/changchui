@@ -30,6 +30,11 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/pockets', pocketRoutes);
 app.use('/api', expenseRoutes);
 
+// 3.5 JSON 404 Handler สำหรับ API Endpoint ที่ไม่มีอยู่จริง
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: 'ไม่พบ API Endpoint ที่ร้องขอ' });
+});
+
 // 4. Centralized Error Handling Middleware
 app.use((err, req, res, next) => {
   if (err instanceof AppError) {

@@ -48,7 +48,6 @@ export async function apiRequest(path, options = {}) {
 export const authApi = {
   register: (payload) => apiRequest('/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
   login: (payload) => apiRequest('/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
-  demo: (role) => apiRequest('/auth/demo', { method: 'POST', body: JSON.stringify({ role }) }),
   me: () => apiRequest('/auth/me'),
 };
 
