@@ -1,7 +1,7 @@
-import db from '../db.js';
+import pool from '../db.js';
 import { AppError } from '../errors/AppError.js';
 
-const ALLOWED_COLORS = ['blue', 'emerald', 'amber', 'rose', 'purple', 'slate'];
+const ALLOWED_COLORS = ['emerald', 'amber', 'slate', 'blue', 'rose', 'purple'];
 
 // Business Rule: วงเงินงบปล่อยว่าง/null ได้ (ไม่ตั้งงบ) แต่ถ้าตั้งงบต้องเป็นตัวเลข > 0
 export const parseBudgetLimit = (value) => {
@@ -16,17 +16,16 @@ export const parseBudgetLimit = (value) => {
 };
 
 // Business Rule: คำนวณสถานะสุขภาพงบประมาณของแต่ละกระเป๋า
-// - unlimited: ไม่ได้ตั้งงบ (budget_limit === null)
-// - safe: ใช้ไปน้อยกว่า 80%
-// - warning: ใช้ไป 80% - 99% (ใกล้เต็มงบ!)
-// - over_budget: ใช้ไปตั้งแต่ 100% ขึ้นไป (เกินงบ!)
 export const evaluatePocketMetrics = (pocket) => {
-  const hasLimit = pocket.budget_limit !== null;
+  const hasLimit = pocket.budget_limit !== null && pocket.budget_limit !== undefined;
   const totalSpent = Number(pocket.total_spent || 0);
+  const expenseCount = Number(pocket.expense_count || 0);
 
   if (!hasLimit) {
     return {
       ...pocket,
+      budget_limit: null,
+      expense_count: expenseCount,
       total_spent: totalSpent,
       remaining_budget: null,
       percent_used: null,
@@ -34,11 +33,12 @@ export const evaluatePocketMetrics = (pocket) => {
     };
   }
 
-  const remaining = pocket.budget_limit - totalSpent;
-  const percent = Math.round((totalSpent / pocket.budget_limit) * 100);
+  const limit = Number(pocket.budget_limit);
+  const remaining = limit - totalSpent;
+  const percent = Math.round((totalSpent / limit) * 100);
 
   let status = 'safe';
-  if (totalSpent > pocket.budget_limit) {
+  if (totalSpent > limit) {
     status = 'over_budget';
   } else if (percent >= 80) {
     status = 'warning';
@@ -46,6 +46,8 @@ export const evaluatePocketMetrics = (pocket) => {
 
   return {
     ...pocket,
+    budget_limit: limit,
+    expense_count: expenseCount,
     total_spent: totalSpent,
     remaining_budget: remaining,
     percent_used: percent,
@@ -53,28 +55,28 @@ export const evaluatePocketMetrics = (pocket) => {
   };
 };
 
-const sanitizeColor = (color) => (ALLOWED_COLORS.includes(color) ? color : 'blue');
+const sanitizeColor = (color) => (ALLOWED_COLORS.includes(color) ? color : 'emerald');
 
-export const listUserPockets = (userId) => {
-  const rows = db.prepare(`
-    SELECT
+export const listUserPockets = async (userId) => {
+  const { rows } = await pool.query(
+    `SELECT
       p.id,
       p.name,
       p.color,
       p.budget_limit,
       p.created_at,
-      COUNT(e.id) AS expense_count,
-      COALESCE(SUM(e.amount), 0) AS total_spent
+      COUNT(e.id)::int AS expense_count,
+      COALESCE(SUM(e.amount), 0)::double precision AS total_spent
     FROM pockets p
     LEFT JOIN expenses e ON e.pocket_id = p.id
-    WHERE p.user_id = ?
+    WHERE p.user_id = $1
     GROUP BY p.id
-    ORDER BY p.id ASC
-  `).all(userId);
+    ORDER BY p.id ASC`,
+    [userId]
+  );
 
   const pockets = rows.map(evaluatePocketMetrics);
 
-  // Business Rule: สรุปยอดรวมทุกกระเป๋า + นับจำนวนกระเป๋าที่ตั้งงบและกระเป๋าที่เกินงบ
   let totalBudget = 0;
   let totalSpent = 0;
   let totalBudgetedSpent = 0;
@@ -109,7 +111,7 @@ export const listUserPockets = (userId) => {
   };
 };
 
-export const createPocket = (userId, { name, color = 'blue', budget_limit = null }) => {
+export const createPocket = async (userId, { name, color = 'emerald', budget_limit = null }) => {
   if (!name || !name.trim()) {
     throw new AppError(400, 'กรุณากรอกชื่อกระเป๋า');
   }
@@ -117,15 +119,15 @@ export const createPocket = (userId, { name, color = 'blue', budget_limit = null
   const parsedLimit = parseBudgetLimit(budget_limit);
   const cleanColor = sanitizeColor(color);
 
-  const result = db.prepare(
-    'INSERT INTO pockets (user_id, name, color, budget_limit) VALUES (?, ?, ?, ?)'
-  ).run(userId, name.trim(), cleanColor, parsedLimit);
+  const { rows } = await pool.query(
+    'INSERT INTO pockets (user_id, name, color, budget_limit) VALUES ($1, $2, $3, $4) RETURNING *',
+    [userId, name.trim(), cleanColor, parsedLimit]
+  );
 
-  const created = db.prepare('SELECT * FROM pockets WHERE id = ?').get(Number(result.lastInsertRowid));
-  return evaluatePocketMetrics({ ...created, expense_count: 0, total_spent: 0 });
+  return evaluatePocketMetrics({ ...rows[0], expense_count: 0, total_spent: 0 });
 };
 
-export const updatePocket = (userId, pocketId, { name, color = 'blue', budget_limit = null }) => {
+export const updatePocket = async (userId, pocketId, { name, color = 'emerald', budget_limit = null }) => {
   if (!name || !name.trim()) {
     throw new AppError(400, 'กรุณากรอกชื่อกระเป๋า');
   }
@@ -133,32 +135,34 @@ export const updatePocket = (userId, pocketId, { name, color = 'blue', budget_li
   const parsedLimit = parseBudgetLimit(budget_limit);
   const cleanColor = sanitizeColor(color);
 
-  // Ownership Rule: แก้ไขได้เฉพาะกระเป๋าที่เป็นของ userId นี้เท่านั้น
-  const result = db.prepare(
-    'UPDATE pockets SET name = ?, color = ?, budget_limit = ? WHERE id = ? AND user_id = ?'
-  ).run(name.trim(), cleanColor, parsedLimit, pocketId, userId);
+  const updateRes = await pool.query(
+    'UPDATE pockets SET name = $1, color = $2, budget_limit = $3 WHERE id = $4 AND user_id = $5 RETURNING id',
+    [name.trim(), cleanColor, parsedLimit, pocketId, userId]
+  );
 
-  if (result.changes === 0) {
+  if (updateRes.rowCount === 0) {
     throw new AppError(404, 'ไม่พบกระเป๋านี้');
   }
 
-  const updated = db.prepare(`
-    SELECT p.*, COUNT(e.id) AS expense_count, COALESCE(SUM(e.amount), 0) AS total_spent
-    FROM pockets p
-    LEFT JOIN expenses e ON e.pocket_id = p.id
-    WHERE p.id = ?
-    GROUP BY p.id
-  `).get(pocketId);
+  const { rows } = await pool.query(
+    `SELECT p.*, COUNT(e.id)::int AS expense_count, COALESCE(SUM(e.amount), 0)::double precision AS total_spent
+     FROM pockets p
+     LEFT JOIN expenses e ON e.pocket_id = p.id
+     WHERE p.id = $1
+     GROUP BY p.id`,
+    [pocketId]
+  );
 
-  return evaluatePocketMetrics(updated);
+  return evaluatePocketMetrics(rows[0]);
 };
 
-export const deletePocket = (userId, pocketId) => {
-  const result = db.prepare(
-    'DELETE FROM pockets WHERE id = ? AND user_id = ?'
-  ).run(pocketId, userId);
+export const deletePocket = async (userId, pocketId) => {
+  const result = await pool.query(
+    'DELETE FROM pockets WHERE id = $1 AND user_id = $2',
+    [pocketId, userId]
+  );
 
-  if (result.changes === 0) {
+  if (result.rowCount === 0) {
     throw new AppError(404, 'ไม่พบกระเป๋านี้');
   }
 

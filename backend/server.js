@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+import pool, { initDb } from './db.js';
 import authRoutes from './routes/auth.js';
 import adminRoutes from './routes/admin.js';
 import pocketRoutes from './routes/pockets.js';
@@ -17,26 +18,39 @@ const allowedOrigins = process.env.CORS_ORIGIN
 app.use(cors({ origin: allowedOrigins }));
 app.use(express.json());
 
-// 2. Public Route (วางไว้บนสุดเสมอ!)
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', app: 'ChangChui API' });
+// 2. Public Route (เช็กทั้ง Server และ PostgreSQL Connection!)
+app.get('/api/health', async (req, res) => {
+  await pool.query('SELECT 1');
+  res.json({ status: 'ok', app: 'ChangChui API', database: 'postgresql' });
 });
 
-// 3. Feature Routes (แยกตามโดเมนชัดเจน)
+// 3. Feature Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/pockets', pocketRoutes);
 app.use('/api', expenseRoutes);
 
-// 4. Centralized Error Handling Middleware (ดัก Error จากชั้น Service ที่จุดเดียว!)
+// 4. Centralized Error Handling Middleware
 app.use((err, req, res, next) => {
   if (err instanceof AppError) {
     return res.status(err.statusCode).json({ error: err.message });
+  }
+  // กรณีส่ง ID ที่ไม่ใช่ตัวเลขมาใน PostgreSQL (เช่น /api/pockets/abc → error code 22P02)
+  if (err?.code === '22P02') {
+    return res.status(400).json({ error: 'รูปแบบข้อมูลหรือรหัสอ้างอิงไม่ถูกต้อง' });
   }
   console.error('Unhandled Server Error:', err);
   res.status(500).json({ error: 'เกิดข้อผิดพลาดภายในเซิร์ฟเวอร์' });
 });
 
-app.listen(PORT, () => {
-  console.log(`🚀 ChangChui API running at http://localhost:${PORT}`);
-});
+// เริ่มสร้างตาราง PostgreSQL ให้พร้อมก่อนเปิดรับ Request!
+initDb()
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`🚀 ChangChui API (PostgreSQL) running at http://localhost:${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error('❌ Failed to initialize PostgreSQL database:', err);
+    process.exit(1);
+  });

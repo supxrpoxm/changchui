@@ -6,26 +6,26 @@ const router = express.Router();
 router.use(requireAuth);
 
 // GET /api/pockets
-router.get('/', (req, res) => {
-  const result = pocketService.listUserPockets(req.user.id);
+router.get('/', async (req, res) => {
+  const result = await pocketService.listUserPockets(req.user.id);
   res.json(result);
 });
 
 // POST /api/pockets
-router.post('/', (req, res) => {
-  const created = pocketService.createPocket(req.user.id, req.body);
+router.post('/', async (req, res) => {
+  const created = await pocketService.createPocket(req.user.id, req.body);
   res.status(201).json(created);
 });
 
 // PUT /api/pockets/:id
-router.put('/:id', (req, res) => {
-  const updated = pocketService.updatePocket(req.user.id, req.params.id, req.body);
+router.put('/:id', async (req, res) => {
+  const updated = await pocketService.updatePocket(req.user.id, req.params.id, req.body);
   res.json(updated);
 });
 
 // DELETE /api/pockets/:id
-router.delete('/:id', (req, res) => {
-  const result = pocketService.deletePocket(req.user.id, req.params.id);
+router.delete('/:id', async (req, res) => {
+  const result = await pocketService.deletePocket(req.user.id, req.params.id);
   res.json(result);
 });
 
