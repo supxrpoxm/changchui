@@ -1,52 +1,51 @@
-import db from '../db.js';
+import pool from '../db.js';
 import { AppError } from '../errors/AppError.js';
 
-// สถิติภาพรวมทั้งระบบสำหรับหน้า Admin Dashboard
-export const getSystemStats = () => {
-  const userStats = db.prepare(`
+export const getSystemStats = async () => {
+  const userStatsRes = await pool.query(`
     SELECT
-      COUNT(*) AS total_users,
-      COALESCE(SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END), 0) AS active_users,
-      COALESCE(SUM(CASE WHEN is_active = 0 THEN 1 ELSE 0 END), 0) AS suspended_users,
-      COALESCE(SUM(CASE WHEN role = 'admin' THEN 1 ELSE 0 END), 0) AS admin_count
+      COUNT(*)::int AS total_users,
+      COALESCE(SUM(CASE WHEN is_active THEN 1 ELSE 0 END), 0)::int AS active_users,
+      COALESCE(SUM(CASE WHEN NOT is_active THEN 1 ELSE 0 END), 0)::int AS suspended_users,
+      COALESCE(SUM(CASE WHEN role = 'admin' THEN 1 ELSE 0 END), 0)::int AS admin_count
     FROM users
-  `).get();
+  `);
 
-  const { total_pockets } = db.prepare('SELECT COUNT(*) AS total_pockets FROM pockets').get();
-  const expenseStats = db.prepare(
-    'SELECT COUNT(*) AS total_expenses, COALESCE(SUM(amount), 0) AS total_tracked_amount FROM expenses'
-  ).get();
+  const pocketStatsRes = await pool.query('SELECT COUNT(*)::int AS total_pockets FROM pockets');
+  const expenseStatsRes = await pool.query(
+    'SELECT COUNT(*)::int AS total_expenses, COALESCE(SUM(amount), 0)::double precision AS total_tracked_amount FROM expenses'
+  );
 
   return {
-    ...userStats,
-    total_pockets,
-    ...expenseStats,
+    ...userStatsRes.rows[0],
+    ...pocketStatsRes.rows[0],
+    ...expenseStatsRes.rows[0],
   };
 };
 
-// ดูรายชื่อบัญชีทั้งหมด (ห้ามส่ง password_hash ออกมาเด็ดขาด!) พร้อมจำนวนกระเป๋าและยอดใช้จ่ายรวมของแต่ละคน
-export const listAllUsers = (search = '') => {
+export const listAllUsers = async (search = '') => {
   const cleanSearch = search.trim();
-  const whereClause = cleanSearch ? 'WHERE u.name LIKE ? OR u.email LIKE ?' : '';
-  const params = cleanSearch ? [`%${cleanSearch}%`, `%${cleanSearch}%`] : [];
+  const whereClause = cleanSearch ? 'WHERE u.name ILIKE $1 OR u.email ILIKE $1' : '';
+  const params = cleanSearch ? [`%${cleanSearch}%`] : [];
 
-  const rows = db.prepare(`
-    SELECT
+  const { rows } = await pool.query(
+    `SELECT
       u.id,
       u.name,
       u.email,
       u.role,
       u.is_active,
       u.created_at,
-      COUNT(DISTINCT p.id) AS pocket_count,
-      COALESCE(SUM(e.amount), 0) AS total_spent
+      COUNT(DISTINCT p.id)::int AS pocket_count,
+      COALESCE(SUM(e.amount), 0)::double precision AS total_spent
     FROM users u
     LEFT JOIN pockets p ON p.user_id = u.id
     LEFT JOIN expenses e ON e.pocket_id = p.id
     ${whereClause}
     GROUP BY u.id
-    ORDER BY u.id ASC
-  `).all(...params);
+    ORDER BY u.id ASC`,
+    params
+  );
 
   return rows.map((u) => ({
     ...u,
@@ -54,8 +53,7 @@ export const listAllUsers = (search = '') => {
   }));
 };
 
-// Business Rule: แอดมินเปลี่ยนสิทธิ์ user ↔ admin (ห้ามเปลี่ยนสิทธิ์บัญชีตัวเอง!)
-export const updateUserRole = (actorAdminId, targetUserId, newRole) => {
+export const updateUserRole = async (actorAdminId, targetUserId, newRole) => {
   const targetId = Number(targetUserId);
 
   if (newRole !== 'user' && newRole !== 'admin') {
@@ -65,20 +63,19 @@ export const updateUserRole = (actorAdminId, targetUserId, newRole) => {
     throw new AppError(400, 'ไม่สามารถเปลี่ยนสิทธิ์บัญชีของตัวเองได้');
   }
 
-  const result = db.prepare('UPDATE users SET role = ? WHERE id = ?').run(newRole, targetId);
-  if (result.changes === 0) {
+  const { rows, rowCount } = await pool.query(
+    'UPDATE users SET role = $1 WHERE id = $2 RETURNING id, name, email, role, is_active, created_at',
+    [newRole, targetId]
+  );
+
+  if (rowCount === 0) {
     throw new AppError(404, 'ไม่พบบัญชีผู้ใช้นี้');
   }
 
-  const updated = db.prepare(
-    'SELECT id, name, email, role, is_active, created_at FROM users WHERE id = ?'
-  ).get(targetId);
-
-  return { ...updated, is_active: Boolean(updated.is_active) };
+  return { ...rows[0], is_active: Boolean(rows[0].is_active) };
 };
 
-// Business Rule: แอดมินระงับหรือเปิดใช้งานบัญชี (ห้ามระงับบัญชีตัวเอง!)
-export const updateUserStatus = (actorAdminId, targetUserId, isActive) => {
+export const updateUserStatus = async (actorAdminId, targetUserId, isActive) => {
   const targetId = Number(targetUserId);
 
   if (typeof isActive !== 'boolean') {
@@ -88,28 +85,27 @@ export const updateUserStatus = (actorAdminId, targetUserId, isActive) => {
     throw new AppError(400, 'ไม่สามารถระงับบัญชีของตัวเองได้');
   }
 
-  const result = db.prepare('UPDATE users SET is_active = ? WHERE id = ?').run(isActive ? 1 : 0, targetId);
-  if (result.changes === 0) {
+  const { rows, rowCount } = await pool.query(
+    'UPDATE users SET is_active = $1 WHERE id = $2 RETURNING id, name, email, role, is_active, created_at',
+    [isActive, targetId]
+  );
+
+  if (rowCount === 0) {
     throw new AppError(404, 'ไม่พบบัญชีผู้ใช้นี้');
   }
 
-  const updated = db.prepare(
-    'SELECT id, name, email, role, is_active, created_at FROM users WHERE id = ?'
-  ).get(targetId);
-
-  return { ...updated, is_active: Boolean(updated.is_active) };
+  return { ...rows[0], is_active: Boolean(rows[0].is_active) };
 };
 
-// Business Rule: แอดมินลบบัญชีผู้ใช้ (ห้ามลบบัญชีตัวเอง! และกระเป๋า+รายจ่ายของผู้ใช้คนนั้นจะถูกลบตามอัตโนมัติ)
-export const deleteUser = (actorAdminId, targetUserId) => {
+export const deleteUser = async (actorAdminId, targetUserId) => {
   const targetId = Number(targetUserId);
 
   if (actorAdminId === targetId) {
     throw new AppError(400, 'ไม่สามารถลบบัญชีของตัวเองได้');
   }
 
-  const result = db.prepare('DELETE FROM users WHERE id = ?').run(targetId);
-  if (result.changes === 0) {
+  const result = await pool.query('DELETE FROM users WHERE id = $1', [targetId]);
+  if (result.rowCount === 0) {
     throw new AppError(404, 'ไม่พบบัญชีผู้ใช้นี้');
   }
 

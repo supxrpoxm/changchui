@@ -1,7 +1,7 @@
 import dns from 'node:dns/promises';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import db from '../db.js';
+import pool from '../db.js';
 import { AppError } from '../errors/AppError.js';
 
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
@@ -22,7 +22,7 @@ const toSafeUser = (user) => ({
   is_active: Boolean(user.is_active),
 });
 
-// Business Rule: ตรวจรูปแบบอีเมล + ตรวจ DNS MX Record ว่าโดเมนนั้นมีเซิร์ฟเวอร์รับอีเมลอยู่จริง!
+// Business Rule: ตรวจรูปแบบอีเมล + ตรวจ DNS MX Record ว่าโดเมนนั้นมีเซิร์ฟเวอร์รับอีเมลอยู่จริง
 export const validateEmailStrict = async (email) => {
   const cleanEmail = (email || '').trim().toLowerCase();
 
@@ -38,19 +38,15 @@ export const validateEmailStrict = async (email) => {
     }
   } catch (err) {
     if (err instanceof AppError) throw err;
-    // บล็อกเฉพาะกรณี DNS ยืนยันชัดเจนว่าไม่มีโดเมนนี้หรือไม่มี Mail Server (ENOTFOUND / ENODATA)
     if (err.code === 'ENOTFOUND' || err.code === 'ENODATA' || err.code === 'ENOTIMP') {
       throw new AppError(400, `ไม่พบผู้ให้บริการอีเมล "${domain}" กรุณาใช้อีเมลที่ใช้งานได้จริง`);
     }
-    // ถ้าเน็ตช้า/DNS timeout ชั่วคราว ไม่บล็อกผู้ใช้จริง
   }
 
   return cleanEmail;
 };
 
 // Business Rule: ข้อกำหนดความปลอดภัยรหัสผ่าน (OWASP-aligned)
-// - ความยาว 8–72 ตัวอักษร, ห้ามมีช่องว่าง
-// - มีตัวพิมพ์ใหญ่ (A-Z), ตัวพิมพ์เล็ก (a-z), ตัวเลข (0-9), และอักขระพิเศษอย่างน้อยอย่างละ 1 ตัว
 export const validateStrongPassword = (password) => {
   if (typeof password !== 'string' || password.length < 8) {
     throw new AppError(400, 'รหัสผ่านต้องมีความยาวอย่างน้อย 8 ตัวอักษร');
@@ -84,40 +80,41 @@ export const registerUser = async ({ name, email, password }) => {
   const cleanEmail = await validateEmailStrict(email);
   validateStrongPassword(password);
 
-  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail);
-  if (existing) {
+  const existing = await pool.query('SELECT id FROM users WHERE email = $1', [cleanEmail]);
+  if (existing.rows.length > 0) {
     throw new AppError(409, 'อีเมลนี้ถูกใช้งานแล้ว');
   }
 
   const passwordHash = bcrypt.hashSync(password, 10);
-  const result = db.prepare(
-    "INSERT INTO users (name, email, password_hash, role, is_active) VALUES (?, ?, ?, 'user', 1)"
-  ).run(name.trim(), cleanEmail, passwordHash);
+  const { rows } = await pool.query(
+    `INSERT INTO users (name, email, password_hash, role, is_active)
+     VALUES ($1, $2, $3, 'user', TRUE)
+     RETURNING id, name, email, role, is_active`,
+    [name.trim(), cleanEmail, passwordHash]
+  );
 
-  const created = db.prepare(
-    'SELECT id, name, email, role, is_active FROM users WHERE id = ?'
-  ).get(Number(result.lastInsertRowid));
-
+  const created = rows[0];
   return {
     token: createToken(created),
     user: toSafeUser(created),
   };
 };
 
-// Business Rule 2: ตรวจรหัสผ่านด้วย bcrypt + บล็อกบัญชีที่ถูกแอดมินระงับ (is_active = 0)
-export const loginUser = ({ email, password }) => {
+// Business Rule 2: ตรวจรหัสผ่านด้วย bcrypt + บล็อกบัญชีที่ถูกแอดมินระงับ
+export const loginUser = async ({ email, password }) => {
   if (!email?.trim() || !password) {
     throw new AppError(400, 'กรุณากรอกอีเมลและรหัสผ่าน');
   }
 
   const cleanEmail = email.trim().toLowerCase();
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
+  const { rows } = await pool.query('SELECT * FROM users WHERE email = $1', [cleanEmail]);
+  const user = rows[0];
 
   if (!user || !bcrypt.compareSync(password, user.password_hash)) {
     throw new AppError(401, 'อีเมลหรือรหัสผ่านไม่ถูกต้อง');
   }
 
-  if (user.is_active === 0) {
+  if (!user.is_active) {
     throw new AppError(403, 'บัญชีนี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ');
   }
 
@@ -127,21 +124,23 @@ export const loginUser = ({ email, password }) => {
   };
 };
 
-// Business Rule 3: เข้าใช้งาน Demo 1 คลิก (รองรับเฉพาะ 'user' หรือ 'admin')
-export const loginDemo = (role = 'user') => {
+// Business Rule 3: เข้าใช้งาน Demo 1 คลิก ('user' หรือ 'admin')
+export const loginDemo = async (role = 'user') => {
   if (role !== 'user' && role !== 'admin') {
     throw new AppError(400, 'ประเภทบัญชี Demo ไม่ถูกต้อง (รองรับเฉพาะ user หรือ admin)');
   }
 
   const demoEmail = role === 'admin' ? 'admin@changchui.com' : 'user@changchui.com';
-  const user = db.prepare(
-    'SELECT id, name, email, role, is_active FROM users WHERE email = ?'
-  ).get(demoEmail);
+  const { rows } = await pool.query(
+    'SELECT id, name, email, role, is_active FROM users WHERE email = $1',
+    [demoEmail]
+  );
+  const user = rows[0];
 
   if (!user) {
     throw new AppError(500, 'ไม่พบบัญชี Demo ในระบบ');
   }
-  if (user.is_active === 0) {
+  if (!user.is_active) {
     throw new AppError(403, 'บัญชี Demo นี้ถูกระงับอยู่ชั่วคราว');
   }
 

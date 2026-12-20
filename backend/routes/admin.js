@@ -5,37 +5,35 @@ import * as adminService from '../services/adminService.js';
 
 const router = express.Router();
 
-// ด่านตรวจ 2 ชั้นชัดเจน:
-// 1) requireAuth → ยืนยันตัวตนว่าล็อกอินแล้วและไม่ถูกระงับ (401/403)
-// 2) requireRole('admin') → ตรวจ RBAC ว่าต้องมีสิทธิ์ admin เท่านั้น (403 Forbidden)
 router.use(requireAuth, requireRole('admin'));
 
-// GET /api/admin/stats — สถิติภาพรวมระบบ
-router.get('/stats', (req, res) => {
-  res.json(adminService.getSystemStats());
+// GET /api/admin/stats
+router.get('/stats', async (req, res) => {
+  const stats = await adminService.getSystemStats();
+  res.json(stats);
 });
 
-// GET /api/admin/users?search= — รายชื่อบัญชีผู้ใช้ทั้งหมด
-router.get('/users', (req, res) => {
-  const users = adminService.listAllUsers(req.query.search || '');
+// GET /api/admin/users?search=
+router.get('/users', async (req, res) => {
+  const users = await adminService.listAllUsers(req.query.search || '');
   res.json({ users });
 });
 
-// PATCH /api/admin/users/:id/role — เปลี่ยนสิทธิ์ user ↔ admin
-router.patch('/users/:id/role', (req, res) => {
-  const updated = adminService.updateUserRole(req.user.id, req.params.id, req.body?.role);
+// PATCH /api/admin/users/:id/role
+router.patch('/users/:id/role', async (req, res) => {
+  const updated = await adminService.updateUserRole(req.user.id, req.params.id, req.body?.role);
   res.json({ user: updated });
 });
 
-// PATCH /api/admin/users/:id/status — ระงับ / เปิดใช้งานบัญชี
-router.patch('/users/:id/status', (req, res) => {
-  const updated = adminService.updateUserStatus(req.user.id, req.params.id, req.body?.is_active);
+// PATCH /api/admin/users/:id/status
+router.patch('/users/:id/status', async (req, res) => {
+  const updated = await adminService.updateUserStatus(req.user.id, req.params.id, req.body?.is_active);
   res.json({ user: updated });
 });
 
-// DELETE /api/admin/users/:id — ลบบัญชีผู้ใช้
-router.delete('/users/:id', (req, res) => {
-  const result = adminService.deleteUser(req.user.id, req.params.id);
+// DELETE /api/admin/users/:id
+router.delete('/users/:id', async (req, res) => {
+  const result = await adminService.deleteUser(req.user.id, req.params.id);
   res.json(result);
 });
 

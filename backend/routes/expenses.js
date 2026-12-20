@@ -6,8 +6,8 @@ const router = express.Router();
 router.use(requireAuth);
 
 // GET /api/pockets/:pocketId/expenses?search=
-router.get('/pockets/:pocketId/expenses', (req, res) => {
-  const result = expenseService.listPocketExpenses(
+router.get('/pockets/:pocketId/expenses', async (req, res) => {
+  const result = await expenseService.listPocketExpenses(
     req.user.id,
     req.params.pocketId,
     req.query.search || ''
@@ -16,20 +16,20 @@ router.get('/pockets/:pocketId/expenses', (req, res) => {
 });
 
 // POST /api/pockets/:pocketId/expenses
-router.post('/pockets/:pocketId/expenses', (req, res) => {
-  const created = expenseService.createExpense(req.user.id, req.params.pocketId, req.body);
+router.post('/pockets/:pocketId/expenses', async (req, res) => {
+  const created = await expenseService.createExpense(req.user.id, req.params.pocketId, req.body);
   res.status(201).json(created);
 });
 
 // PUT /api/expenses/:id
-router.put('/expenses/:id', (req, res) => {
-  const updated = expenseService.updateExpense(req.user.id, req.params.id, req.body);
+router.put('/expenses/:id', async (req, res) => {
+  const updated = await expenseService.updateExpense(req.user.id, req.params.id, req.body);
   res.json(updated);
 });
 
 // DELETE /api/expenses/:id
-router.delete('/expenses/:id', (req, res) => {
-  const result = expenseService.deleteExpense(req.user.id, req.params.id);
+router.delete('/expenses/:id', async (req, res) => {
+  const result = await expenseService.deleteExpense(req.user.id, req.params.id);
   res.json(result);
 });
 

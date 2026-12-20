@@ -1,8 +1,8 @@
 import jwt from 'jsonwebtoken';
-import db from '../db.js';
+import pool from '../db.js';
 
 // ชั้น Authentication (ยืนยันตัวตนเท่านั้น — ยังไม่ตัดสินสิทธิ์ Admin/User)
-export const requireAuth = (req, res, next) => {
+export const requireAuth = async (req, res, next) => {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -14,21 +14,23 @@ export const requireAuth = (req, res, next) => {
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-    // ดึงสถานะล่าสุดจาก DB เสมอ!
-    // ข้อดี: ถ้าแอดมินเพิ่งระงับบัญชีหรือเปลี่ยน Role จะมีผลทันทีโดยไม่ต้องรอ Token หมดอายุ
-    const user = db.prepare(
-      'SELECT id, name, email, role, is_active FROM users WHERE id = ?'
-    ).get(decoded.id);
+    // ดึงสถานะล่าสุดจาก PostgreSQL เสมอ!
+    // ถ้าแอดมินเพิ่งระงับบัญชีหรือเปลี่ยน Role จะมีผลทันทีโดยไม่ต้องรอ Token หมดอายุ
+    const { rows } = await pool.query(
+      'SELECT id, name, email, role, is_active FROM users WHERE id = $1',
+      [decoded.id]
+    );
+    const user = rows[0];
 
     if (!user) {
       return res.status(401).json({ error: 'ไม่พบบัญชีผู้ใช้นี้แล้ว กรุณาเข้าสู่ระบบใหม่' });
     }
 
-    if (user.is_active === 0) {
+    if (!user.is_active) {
       return res.status(403).json({ error: 'บัญชีนี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ' });
     }
 
-    req.user = user; // แปะข้อมูลล่าสุด (id, name, email, role, is_active) ไว้ให้ด่านถัดไปใช้
+    req.user = user;
     next();
   } catch {
     return res.status(401).json({ error: 'Token ไม่ถูกต้องหรือหมดอายุแล้ว' });
